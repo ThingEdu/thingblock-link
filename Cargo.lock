@@ -3271,7 +3271,7 @@ dependencies = [
 
 [[package]]
 name = "thingblock-link"
-version = "0.4.0"
+version = "0.8.0-preview-20261115"
 dependencies = [
  "axum",
  "base64",
