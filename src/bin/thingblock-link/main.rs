@@ -1,6 +1,7 @@
 //! Entry point for the local helper: builds the tokio runtime, then hands the main thread
 //! to the tray UI, which owns startup (daemon + WS server) and the tao event loop.
 
+mod lossy_log;
 mod ui;
 
 #[cfg(test)]
@@ -48,6 +49,7 @@ fn default_resource_root() -> PathBuf {
 
 fn main() -> std::io::Result<()> {
     tracing_subscriber::fmt()
+        .with_writer(|| lossy_log::Lossy(std::io::stdout()))
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("thingblock_link=info")),
