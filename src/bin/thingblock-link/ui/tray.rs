@@ -177,6 +177,12 @@ pub fn run(
                             last_telemetry,
                         ));
                     }
+                    #[cfg(target_os = "macos")]
+                    {
+                        use tao::platform::macos::EventLoopWindowTargetExtMacOS;
+                        // Undo the `hide_application` done when the window was closed.
+                        target.show_application();
+                    }
                     if let Some(window) = &window {
                         window.show();
                     }
@@ -190,6 +196,14 @@ pub fn run(
                 // Closing only hides the window; Quit is the sole path that stops the helper.
                 if let Some(window) = &window {
                     window.hide();
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    use tao::platform::macos::EventLoopWindowTargetExtMacOS;
+                    // Opening the window from the tray made the helper the active app. With no
+                    // window left it would stay active, and the desktop app's Cmd+Q would go to
+                    // it. Hiding the application hands activation back to the previous app.
+                    target.hide_application();
                 }
             }
             _ => {}

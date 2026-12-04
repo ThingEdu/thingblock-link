@@ -184,7 +184,9 @@ impl BleSession {
         tx: &mpsc::Sender<BleResponse>,
         disconnect_tx: &mpsc::Sender<String>,
     ) -> Result<()> {
-        let Some(ble) = self.ble.get().await else {
+        // A radio that could not be opened (Bluetooth permission refused, say) is this request's
+        // `error`, with the reason, so the editor can show it.
+        let Some(ble) = self.ble.get().await? else {
             return Err(Error::Ble("no BLE adapter available".into()));
         };
 

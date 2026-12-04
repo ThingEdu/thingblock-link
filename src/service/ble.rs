@@ -30,14 +30,15 @@ impl BleHandle {
         }
     }
 
-    /// The radio, opened by the first call. `None` means no BLE radio, or one that failed to
-    /// open; a failure is not cached, so the next request retries (the user may have granted
-    /// permission meanwhile).
-    pub async fn get(&self) -> Option<Arc<BleService>> {
+    /// The radio, opened by the first call. `Ok(None)` means this machine has no BLE radio; `Err`
+    /// says why the radio could not be opened (on macOS, usually a Bluetooth permission the user
+    /// refused) so the caller can pass the reason on to the editor. A failure is not cached, so
+    /// the next request retries (the user may have granted permission meanwhile).
+    pub async fn get(&self) -> Result<Option<Arc<BleService>>> {
         self.get_with(BleService::discover).await
     }
 
-    async fn get_with<F, Fut>(&self, discover: F) -> Option<Arc<BleService>>
+    async fn get_with<F, Fut>(&self, discover: F) -> Result<Option<Arc<BleService>>>
     where
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<Option<BleService>>>,
@@ -53,12 +54,12 @@ impl BleHandle {
                     }
                     Err(e) => {
                         warn!(error = %e, "BLE adapter unavailable; BLE disabled");
-                        Err(())
+                        Err(e)
                     }
                 }
             })
             .await;
-        opened.ok().and_then(|radio| radio.clone())
+        opened.cloned()
     }
 }
 
@@ -101,7 +102,14 @@ impl BleService {
     /// Opens the first Bluetooth adapter. `Ok(None)` means no BLE radio; only adapter-subsystem
     /// failures are `Err`.
     pub async fn discover() -> Result<Option<BleService>> {
-        let manager = Manager::new().await?;
+        let manager = Manager::new().await.map_err(|e| match e {
+            btleplug::Error::PermissionDenied => Error::Ble(
+                "Bluetooth permission was denied: allow ThingBlock under System Settings > \
+                 Privacy & Security > Bluetooth"
+                    .into(),
+            ),
+            e => e.into(),
+        })?;
         let mut adapters = manager.adapters().await?;
         if adapters.is_empty() {
             return Ok(None);
@@ -313,8 +321,8 @@ mod tests {
             opened.fetch_add(1, Ordering::SeqCst);
             Ok(None)
         };
-        assert!(handle.get_with(none).await.is_none());
-        assert!(handle.get_with(none).await.is_none());
+        assert!(handle.get_with(none).await.unwrap().is_none());
+        assert!(handle.get_with(none).await.unwrap().is_none());
         assert_eq!(opened.load(Ordering::SeqCst), 1, "no radio is remembered");
     }
 
@@ -326,8 +334,18 @@ mod tests {
             attempts.fetch_add(1, Ordering::SeqCst);
             Err(Error::Ble("permission denied".into()))
         };
-        assert!(handle.get_with(failing).await.is_none());
-        assert!(handle.get_with(failing).await.is_none());
+        assert!(handle.get_with(failing).await.is_err());
+        assert!(handle.get_with(failing).await.is_err());
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn failed_open_reports_why() {
+        let handle = BleHandle::new();
+        let denied = || async { Err(Error::Ble("permission denied".into())) };
+        let Err(error) = handle.get_with(denied).await else {
+            panic!("a failed open must be an error, not a missing radio");
+        };
+        assert!(error.to_string().contains("permission denied"), "{error}");
     }
 }
