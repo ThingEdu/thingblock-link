@@ -3280,6 +3280,7 @@ dependencies = [
  "dunce",
  "futures",
  "image",
+ "objc2-core-bluetooth",
  "prost",
  "prost-types",
  "protox",

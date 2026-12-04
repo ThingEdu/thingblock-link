@@ -16,6 +16,30 @@ use uuid::Uuid;
 
 use crate::error::{Error, Result};
 
+const PERMISSION_DENIED: &str = "Bluetooth permission was denied: allow ThingBlock under System \
+                                 Settings > Privacy & Security > Bluetooth";
+
+/// Whether the user (or a policy) has refused Bluetooth to this app. Only macOS asks.
+#[cfg(target_os = "macos")]
+fn permission_refused() -> bool {
+    use objc2_core_bluetooth::{CBManager, CBManagerAuthorization};
+    // SAFETY: a class method with no arguments that reads the app's current authorization.
+    let status = unsafe { CBManager::authorization_class() };
+    status == CBManagerAuthorization::Denied || status == CBManagerAuthorization::Restricted
+}
+
+#[cfg(not(target_os = "macos"))]
+fn permission_refused() -> bool {
+    false
+}
+
+fn refuse_if(refused: bool) -> Result<()> {
+    if refused {
+        return Err(Error::Ble(PERMISSION_DENIED.into()));
+    }
+    Ok(())
+}
+
 /// Opens the BLE radio on first use. Creating the platform manager is what makes macOS ask for
 /// Bluetooth permission, so it waits for the first BLE request instead of running at startup:
 /// someone who only compiles and flashes over USB is never asked.
@@ -35,6 +59,9 @@ impl BleHandle {
     /// refused) so the caller can pass the reason on to the editor. A failure is not cached, so
     /// the next request retries (the user may have granted permission meanwhile).
     pub async fn get(&self) -> Result<Option<Arc<BleService>>> {
+        // The radio opened before the user answered the permission box stays open after a
+        // refusal and then just never reports anything, so the refusal is checked every time.
+        refuse_if(permission_refused())?;
         self.get_with(BleService::discover).await
     }
 
@@ -103,11 +130,7 @@ impl BleService {
     /// failures are `Err`.
     pub async fn discover() -> Result<Option<BleService>> {
         let manager = Manager::new().await.map_err(|e| match e {
-            btleplug::Error::PermissionDenied => Error::Ble(
-                "Bluetooth permission was denied: allow ThingBlock under System Settings > \
-                 Privacy & Security > Bluetooth"
-                    .into(),
-            ),
+            btleplug::Error::PermissionDenied => Error::Ble(PERMISSION_DENIED.into()),
             e => e.into(),
         })?;
         let mut adapters = manager.adapters().await?;
@@ -337,6 +360,13 @@ mod tests {
         assert!(handle.get_with(failing).await.is_err());
         assert!(handle.get_with(failing).await.is_err());
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_refused_permission_is_an_error_that_says_how_to_fix_it() {
+        assert!(refuse_if(false).is_ok());
+        let error = refuse_if(true).unwrap_err().to_string();
+        assert!(error.contains("System Settings"), "{error}");
     }
 
     #[tokio::test]
