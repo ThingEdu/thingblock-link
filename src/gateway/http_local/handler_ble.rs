@@ -23,7 +23,7 @@ use crate::gateway::GatewayContext;
 use crate::gateway::http_local::model_ble::{
     BleRequest, BleRequestBody, BleResponse, BleResponseBody,
 };
-use crate::service::ble::{BleService, Conn};
+use crate::service::ble::{BleHandle, BleService, Conn};
 
 /// How many responses may queue toward the socket before backpressure applies.
 const RESPONSE_CHANNEL_CAPACITY: usize = 64;
@@ -44,8 +44,8 @@ struct Device {
 
 /// State of one editor BLE connection.
 struct BleSession {
-    /// `None` without a BLE radio; every request then fails.
-    ble: Option<Arc<BleService>>,
+    /// Opens the BLE radio on the first request; without a radio every request fails.
+    ble: Arc<BleHandle>,
     devices: HashMap<String, Device>,
     /// Cancellation tokens of running scans by request id.
     scans: HashMap<String, CancellationToken>,
@@ -90,7 +90,7 @@ impl Responder {
 }
 
 impl BleSession {
-    fn new(ble: Option<Arc<BleService>>) -> Self {
+    fn new(ble: Arc<BleHandle>) -> Self {
         Self {
             ble,
             devices: HashMap::new(),
@@ -184,7 +184,7 @@ impl BleSession {
         tx: &mpsc::Sender<BleResponse>,
         disconnect_tx: &mpsc::Sender<String>,
     ) -> Result<()> {
-        let Some(ble) = self.ble.clone() else {
+        let Some(ble) = self.ble.get().await else {
             return Err(Error::Ble("no BLE adapter available".into()));
         };
 

@@ -51,10 +51,7 @@ impl ArduinoService {
         info!(binary = %cli_path.display(), port, config_dir = ?config_dir, "starting arduino-cli daemon");
 
         let mut command = Command::new(&cli_path);
-        command
-            .arg("daemon")
-            .arg("--port")
-            .arg(port.to_string());
+        command.arg("daemon").arg("--port").arg(port.to_string());
         if let Some(dir) = config_dir {
             let config_file = dir.join("arduino-cli.yaml");
             if !config_file.is_file() {

@@ -2,6 +2,7 @@
 //! opaque wrappers.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 use btleplug::api::{
@@ -9,10 +10,63 @@ use btleplug::api::{
 };
 use btleplug::platform::{Adapter, Manager, Peripheral};
 use futures::{Stream, StreamExt};
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, OnceCell};
+use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
+
+/// Opens the BLE radio on first use. Creating the platform manager is what makes macOS ask for
+/// Bluetooth permission, so it waits for the first BLE request instead of running at startup:
+/// someone who only compiles and flashes over USB is never asked.
+pub struct BleHandle {
+    radio: OnceCell<Option<Arc<BleService>>>,
+}
+
+impl BleHandle {
+    pub fn new() -> Self {
+        Self {
+            radio: OnceCell::new(),
+        }
+    }
+
+    /// The radio, opened by the first call. `None` means no BLE radio, or one that failed to
+    /// open; a failure is not cached, so the next request retries (the user may have granted
+    /// permission meanwhile).
+    pub async fn get(&self) -> Option<Arc<BleService>> {
+        self.get_with(BleService::discover).await
+    }
+
+    async fn get_with<F, Fut>(&self, discover: F) -> Option<Arc<BleService>>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<Option<BleService>>>,
+    {
+        let opened = self
+            .radio
+            .get_or_try_init(|| async {
+                match discover().await {
+                    Ok(Some(ble)) => Ok(Some(Arc::new(ble))),
+                    Ok(None) => {
+                        info!("no BLE adapter found; BLE disabled");
+                        Ok(None)
+                    }
+                    Err(e) => {
+                        warn!(error = %e, "BLE adapter unavailable; BLE disabled");
+                        Err(())
+                    }
+                }
+            })
+            .await;
+        opened.ok().and_then(|radio| radio.clone())
+    }
+}
+
+impl Default for BleHandle {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// The app-wide BLE radio, shared by every session.
 pub struct BleService {
@@ -237,4 +291,43 @@ impl Conn {
 /// semantics: an empty filter matches everything, else at least one UUID must overlap.
 pub fn matches_services(advertised: &[Uuid], filter: &[Uuid]) -> bool {
     filter.is_empty() || filter.iter().any(|uuid| advertised.contains(uuid))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn radio_is_not_opened_until_first_request() {
+        let opened = AtomicUsize::new(0);
+        let handle = BleHandle::new();
+        assert_eq!(
+            opened.load(Ordering::SeqCst),
+            0,
+            "constructing opens nothing"
+        );
+
+        let none = || async {
+            opened.fetch_add(1, Ordering::SeqCst);
+            Ok(None)
+        };
+        assert!(handle.get_with(none).await.is_none());
+        assert!(handle.get_with(none).await.is_none());
+        assert_eq!(opened.load(Ordering::SeqCst), 1, "no radio is remembered");
+    }
+
+    #[tokio::test]
+    async fn failed_open_is_retried_on_next_request() {
+        let attempts = AtomicUsize::new(0);
+        let handle = BleHandle::new();
+        let failing = || async {
+            attempts.fetch_add(1, Ordering::SeqCst);
+            Err(Error::Ble("permission denied".into()))
+        };
+        assert!(handle.get_with(failing).await.is_none());
+        assert!(handle.get_with(failing).await.is_none());
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    }
 }

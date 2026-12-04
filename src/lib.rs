@@ -14,14 +14,12 @@ pub mod service;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use tracing::{info, warn};
-
 use crate::{
     error::Result,
     gateway::{Gateway, GatewayContext, GatewayType},
     service::{
         arduino::ArduinoService,
-        ble::BleService,
+        ble::BleHandle,
         thingblock::{ThingblockService, resource::ResourceRoot},
     },
 };
@@ -52,18 +50,8 @@ impl ThingblockLink {
             ArduinoService::start_with(config.arduino_cli, Some(config.config_dir)).await?,
         );
 
-        // only init BleService if ble adapter is available, otherwise None
-        let ble = match BleService::discover().await {
-            Ok(Some(ble)) => Some(Arc::new(ble)),
-            Ok(None) => {
-                info!("no BLE adapter found; BLE disabled");
-                None
-            }
-            Err(e) => {
-                warn!(error = %e, "BLE adapter unavailable; BLE disabled");
-                None
-            }
-        };
+        // The radio opens on the first BLE request, not here (see `BleHandle`).
+        let ble = Arc::new(BleHandle::new());
 
         Ok(Self {
             context: GatewayContext {

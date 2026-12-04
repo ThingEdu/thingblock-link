@@ -89,7 +89,19 @@ pub fn run(
     cli_path: Option<PathBuf>,
     config_dir: PathBuf,
 ) -> ! {
-    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    #[allow(unused_mut)] // only the macOS block below mutates it
+    let mut event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    #[cfg(target_os = "macos")]
+    {
+        use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
+        // tao starts as a regular AppKit app. Inside the desktop app's bundle that gives the
+        // helper its own Dock icon and menu bar under the app's bundle id, steals focus at
+        // launch, and lets a Dock "Quit" kill it. A tray-only helper is an accessory: no
+        // Dock icon, never frontmost by itself, still able to show its tray and status window.
+        event_loop.set_activation_policy(ActivationPolicy::Accessory);
+        event_loop.set_dock_visibility(false);
+        event_loop.set_activate_ignoring_other_apps(false);
+    }
     let proxy = event_loop.create_proxy();
 
     // Bridge muda's global menu-event channel into the loop as a user event.

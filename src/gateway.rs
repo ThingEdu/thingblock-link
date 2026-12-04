@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::{
     error::Result,
     gateway::{http_local::HttpLocalGateway, tcp_local::TcpGateway},
-    service::{arduino::ArduinoService, ble::BleService, thingblock::ThingblockService},
+    service::{arduino::ArduinoService, ble::BleHandle, thingblock::ThingblockService},
 };
 
 pub enum GatewayType {
@@ -18,7 +18,7 @@ pub enum GatewayType {
 #[derive(Clone)]
 pub(crate) struct GatewayContext {
     pub(crate) arduino: Arc<ArduinoService>,
-    pub(crate) ble: Option<Arc<BleService>>,
+    pub(crate) ble: Arc<BleHandle>,
     pub(crate) thingblock: Arc<ThingblockService>,
 }
 
